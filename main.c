@@ -132,7 +132,7 @@ void genPMatrix(privateKEYPTR p1, int n, int keep) {
 int chooseFile(char* filePath) {
 #ifdef _WIN32
     OPENFILENAME ofn; // Structure for file dialog
-    char szFile[MAX_PATH]; // Buffer to store the selected file path
+    char szFile[MAX_PATH] = {0}; // Buffer to store the selected file path
 
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
