@@ -12,6 +12,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "mceliece_asm.h"
+
 // Function to open the "Choose File" dialog
 #define ROWS 4
 #define COLS 8
@@ -31,45 +33,20 @@ typedef struct PrivateKey {
 
 int length = 0;
 
-// Gauss-Jordan elimination over GF(2).
+// Gauss-Jordan elimination over GF(2) (core reduction implemented in mceliece_asm.S).
 // Returns 1 if mat is invertible over GF(2) and writes its inverse into inv; returns 0 if singular.
 int invertMatrixGF2(int n, int mat[n][n], int inv[n][n]) {
     int aug[n][2 * n];
 
     for (int i = 0; i < n; ++i) {
         for (int j = 0; j < n; ++j) {
-            aug[i][j] = ((mat[i][j] % 2) + 2) % 2;
+            aug[i][j] = mat[i][j] & 1;
             aug[i][n + j] = (i == j) ? 1 : 0;
         }
     }
 
-    for (int col = 0; col < n; ++col) {
-        int pivot = -1;
-        for (int row = col; row < n; ++row) {
-            if (aug[row][col] == 1) {
-                pivot = row;
-                break;
-            }
-        }
-        if (pivot == -1) {
-            return 0; // Matrix is singular over GF(2)
-        }
-
-        if (pivot != col) {
-            for (int j = 0; j < 2 * n; ++j) {
-                int tmp = aug[col][j];
-                aug[col][j] = aug[pivot][j];
-                aug[pivot][j] = tmp;
-            }
-        }
-
-        for (int row = 0; row < n; ++row) {
-            if (row != col && aug[row][col] == 1) {
-                for (int j = 0; j < 2 * n; ++j) {
-                    aug[row][j] ^= aug[col][j];
-                }
-            }
-        }
+    if (!gf2ReduceAsm(&aug[0][0], n)) {
+        return 0;
     }
 
     for (int i = 0; i < n; ++i) {
@@ -95,44 +72,25 @@ void inverse(int(*mat)[4], int(*inv)[4]) {
     }
 }
 
+// Matrix multiplication result[m][p] = m1[m][n] * m2[n][p] (implemented in mceliece_asm.S)
 void multiplyMatrix(int m, int n, int p, int result[m][p], int m1[m][n], int m2[n][p]) {
     if (!result) {
         return;
     }
-
-    for (int i = 0; i < m; i++) {
-        for (int j = 0; j < p; j++) {
-            int sum = 0;
-            for (int k = 0; k < n; k++) {
-                sum += m1[i][k] * m2[k][j];
-            }
-            result[i][j] = sum;
-        }
-    }
+    multiplyMatrixAsm(&result[0][0], &m1[0][0], &m2[0][0], m, n, p);
 }
 
+// Reduce every entry of matrix[row][col] modulo 2 (implemented in mceliece_asm.S)
 void modTwoMatrix(int row, int col, int matrix[row][col]) {
-    for (int i = 0; i < row; i++) {
-        for (int j = 0; j < col; j++) {
-            matrix[i][j] = ((matrix[i][j] % 2) + 2) % 2;
-        }
-    }
+    modTwoMatrixAsm(&matrix[0][0], row * col);
 }
 
+// Flip 1-based bit n in C[0..size-1] (implemented in mceliece_asm.S)
 void bitFlip(int *C, int size, int n) {
-    if (n == 0) {
-        return; // No flip
-    }
-
     if (n == -1) {
         n = (rand() % size) + 1; // Random 1-based index between 1 and size
     }
-
-    if (n < 1 || n > size) {
-        return;
-    }
-
-    C[n - 1] ^= 1;
+    bitFlipAsm(C, size, n);
 }
 
 void genSMatrix(privateKEYPTR p1, int k) {
@@ -141,7 +99,7 @@ void genSMatrix(privateKEYPTR p1, int k) {
         // Generate a random matrix with binary entries (0 or 1)
         for (int i = 0; i < k; i++) {
             for (int j = 0; j < k; j++) {
-                p1->S[i][j] = rand() % 2;
+                p1->S[i][j] = rand() & 1;
             }
         }
 
@@ -165,11 +123,7 @@ void genPMatrix(privateKEYPTR p1, int n, int keep) {
         for (int i = n - 1; i > 0; i--) {
             int j = rand() % (i + 1);
             if (i != j) {
-                for (int k = 0; k < n; k++) {
-                    int temp = p1->P[i][k];
-                    p1->P[i][k] = p1->P[j][k];
-                    p1->P[j][k] = temp;
-                }
+                swapRowsAsm(p1->P[i], p1->P[j], n);
             }
         }
     }
@@ -235,9 +189,8 @@ int* readFileAndConvertToBits(const char* filePath) {
             arr = arrTEMP;
         }
         // Process each bit in the byte (LSB first)
-        for (int i = 0; i < 8; i++) {
-            arr[index++] = (byte >> i) & 1;
-        }
+        byteToBitsAsm(byte, &arr[index]);
+        index += 8;
     }
 
     length = index;
@@ -254,10 +207,7 @@ int writeBitsToFile(const char* filePath, const int* bits, int numBits) {
     }
 
     for (int i = 0; i + 7 < numBits; i += 8) {
-        unsigned char byte = 0;
-        for (int b = 0; b < 8; ++b) {
-            byte |= (unsigned char)((bits[i + b] & 1) << b);
-        }
+        unsigned char byte = bitsToByteAsm(&bits[i]);
         fwrite(&byte, sizeof(byte), 1, file);
     }
 
@@ -274,41 +224,14 @@ void gprime(struct PrivateKey* privateKey) {
     free(sg);
 }
 
+// Check if all elements of d[0..size-1] are zero (implemented in mceliece_asm.S)
 int all_zeros(const int* d, int size) {
-    for (int i = 0; i < size; ++i) {
-        if (d[i] != 0) {
-            return 0; // Not all zeros
-        }
-    }
-    return 1; // All zeros
+    return allZerosAsm(d, size);
 }
 
-// Function to perform syndrome lookup against columns of H (4x8)
+// Function to perform syndrome lookup against columns of H (4x8) (implemented in mceliece_asm.S)
 int syndromeLookup(int(*H)[8], int(*d)[1]) {
-    int s[4];
-    for (int i = 0; i < 4; ++i) {
-        s[i] = d[i][0];
-    }
-
-    if (all_zeros(s, 4)) {
-        return 0; // No error
-    }
-
-    // Match syndrome vector s against each column of H
-    for (int col = 0; col < 8; ++col) {
-        int match = 1;
-        for (int row = 0; row < 4; ++row) {
-            if (s[row] != H[row][col]) {
-                match = 0;
-                break;
-            }
-        }
-        if (match) {
-            return col + 1; // 1-based bit index to flip
-        }
-    }
-
-    return 0; // Not found in syndrome table
+    return syndromeLookupAsm(&H[0][0], &d[0][0]);
 }
 
 void decrypt(privateKEYPTR p1, int(*c)[8], int(*res)[4]) {
@@ -521,13 +444,7 @@ int main(int argc, char* argv[]) {
 
     int* decodedI = decrpytFull(p1);
     if (decodedI) {
-        int match = 1;
-        for (int i = 0; i < length; ++i) {
-            if (decodedI[i] != arrayFile[i]) {
-                match = 0;
-                break;
-            }
-        }
+        int match = arraysEqualAsm(decodedI, arrayFile, length);
         printf("Decryption %s (%d bits).\n", match ? "SUCCEEDED" : "FAILED", length);
         free(decodedI);
     }
