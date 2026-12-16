@@ -1,7 +1,17 @@
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <limits.h>
+#ifndef MAX_PATH
+#define MAX_PATH 4096
+#endif
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
+
 // Function to open the "Choose File" dialog
 #define ROWS 4
 #define COLS 8
@@ -9,6 +19,7 @@
 #define COLS_G 8
 #define ROWS_H 4
 #define COLS_H 8
+#define N 8
 
 typedef struct PrivateKey {
     int(*G)[8];
@@ -16,206 +27,132 @@ typedef struct PrivateKey {
     int(*S)[4];
     int(*P)[8];
     int(*GPRIME)[8];
-}privateKey1,*privateKEYPTR;
+} privateKey1, *privateKEYPTR;
 
+int length = 0;
 
+// Gauss-Jordan elimination over GF(2).
+// Returns 1 if mat is invertible over GF(2) and writes its inverse into inv; returns 0 if singular.
+int invertMatrixGF2(int n, int mat[n][n], int inv[n][n]) {
+    int aug[n][2 * n];
 
-int length=0;
-int n_G;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            aug[i][j] = ((mat[i][j] % 2) + 2) % 2;
+            aug[i][n + j] = (i == j) ? 1 : 0;
+        }
+    }
 
-int p_G;
+    for (int col = 0; col < n; ++col) {
+        int pivot = -1;
+        for (int row = col; row < n; ++row) {
+            if (aug[row][col] == 1) {
+                pivot = row;
+                break;
+            }
+        }
+        if (pivot == -1) {
+            return 0; // Matrix is singular over GF(2)
+        }
 
-int col_G;
-#include <stdio.h>
+        if (pivot != col) {
+            for (int j = 0; j < 2 * n; ++j) {
+                int tmp = aug[col][j];
+                aug[col][j] = aug[pivot][j];
+                aug[pivot][j] = tmp;
+            }
+        }
 
-#define N 8
-
-// Function to get the cofactor of an element
-void getCofactor(int(*mat)[8], int temp[N][N], int p, int q, int n) {
-    int i = 0, j = 0;
-    for (int row = 0; row < n; row++) {
-        for (int col = 0; col < n; col++) {
-            if (row != p && col != q) {
-                temp[i][j++] = mat[row][col];
-                if (j == n - 1) {
-                    j = 0;
-                    i++;
+        for (int row = 0; row < n; ++row) {
+            if (row != col && aug[row][col] == 1) {
+                for (int j = 0; j < 2 * n; ++j) {
+                    aug[row][j] ^= aug[col][j];
                 }
             }
         }
     }
-}
 
-// Recursive function to find the determinant
-int determinantOfMatrix(int(*mat)[8], int n) {
-    int D = 0;
-    if (n == 1)
-        return mat[0][0];
-
-    int temp[N][N];
-    int sign = 1;
-
-    for (int f = 0; f < n; f++) {
-        getCofactor(mat, temp, 0, f, n);
-        D += sign * mat[0][f] * determinantOfMatrix(temp, n - 1);
-        sign = -sign;
-    }
-
-    return D;
-}
-
-void getCofactor4(int(*mat)[4], int temp[4][4], int p, int q, int n) {
-    int i = 0, j = 0;
-    for (int row = 0; row < n; row++) {
-        for (int col = 0; col < n; col++) {
-            if (row != p && col != q) {
-                temp[i][j++] = mat[row][col];
-                if (j == n - 1) {
-                    j = 0;
-                    i++;
-                }
-            }
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            inv[i][j] = aug[i][n + j];
         }
     }
+
+    return 1;
 }
 
-// Recursive function to find the determinant
-int determinantOfMatrix4(int(*mat)[4], int n) {
-    int D = 0;
-    if (n == 1)
-        return mat[0][0];
-
-    int temp[4][4];
-    int sign = 1;
-
-    for (int f = 0; f < n; f++) {
-        getCofactor4(mat, temp, 0, f, n);
-        D += sign * mat[0][f] * determinantOfMatrix4(temp, n - 1);
-        sign = -sign;
-    }
-
-    return D;
-}
-
-// Function to find the adjoint of the matrix
-void adjoint(int(*mat)[8], int adj[8][8]) {
-    for (int i = 0; i < 8; i++) {
-        for (int j = 0; j < 8; j++) {
-            int temp[8][8];
-            getCofactor(mat, temp, i, j, 8);
-            adj[j][i] = determinantOfMatrix(temp, 8 - 1); // Transpose indices
-            adj[j][i] *= (i + j) % 2 == 0 ? 1 : -1; // Apply sign
-        }
-    }
-}
-
-// Function to find the inverse of the matrix (rounded to integers)
+// Function to find the GF(2) inverse of an 8x8 matrix (for a permutation matrix, this equals its transpose)
 void inverse8(int(*mat)[8], int(*inv)[8]) {
-    int det = determinantOfMatrix(mat, 8);
-    if (det == 0) {
-        printf("Matrix is singular; inverse does not exist.\n");
+    if (!invertMatrixGF2(8, mat, inv)) {
+        printf("Matrix is singular over GF(2); inverse does not exist.\n");
+    }
+}
+
+// Function to find the GF(2) inverse of a 4x4 matrix
+void inverse(int(*mat)[4], int(*inv)[4]) {
+    if (!invertMatrixGF2(4, mat, inv)) {
+        printf("Matrix is singular over GF(2); inverse does not exist.\n");
+    }
+}
+
+void multiplyMatrix(int m, int n, int p, int result[m][p], int m1[m][n], int m2[n][p]) {
+    if (!result) {
         return;
     }
 
-    int adj[8][8];
-    adjoint(mat, adj);
-
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            inv[i][j] = adj[i][j] / det; // Integer division
-        }
-    }
-}
-
-
-void freeMatrix(int** m, int row)
-{
-    for(int i=0;i<row;i++)
-    {
-        free(m[i]);
-    }
-    free(m);
-}
-int** init( int row,int col)
-{
-    int (*A)[col] = malloc(sizeof(int[row][col]));
-    for (int i = 0; i <4 ; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            A[i][j] = 0;
-            printf("A in %d,%d is: %d \n",i,j,A[i][j]);
-        }
-    }
-    // int** a  = A;
-    //  return a;
-}
-void multiplyMatrix(int(*result)[p_G], int(*m1)[n_G], int(*m2)[p_G], int m, int n, int p) {
-    // Initialize all elements to zero
-    // Allocate memory for the 2D array
-
-    if(!result){
-        return;
-    }
-
-    // Initialize all elements to zero
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < p; j++) {
-            result[i][j] = 0;
-        }
-    }
-
-
-    for (int i = 0; i < m; i++) {
-        for (int j = 0; j < p; j++) {
+            int sum = 0;
             for (int k = 0; k < n; k++) {
-
-                result[i][j] += m1[i][k] * m2[k][j];
-
+                sum += m1[i][k] * m2[k][j];
             }
-
+            result[i][j] = sum;
         }
-
     }
-
-
 }
+
+void modTwoMatrix(int row, int col, int matrix[row][col]) {
+    for (int i = 0; i < row; i++) {
+        for (int j = 0; j < col; j++) {
+            matrix[i][j] = ((matrix[i][j] % 2) + 2) % 2;
+        }
+    }
+}
+
 void bitFlip(int *C, int size, int n) {
     if (n == 0) {
         return; // No flip
     }
 
     if (n == -1) {
-        srand(time(NULL)); // Initialize random seed
-        n = rand() % size; // Random index between 0 and size - 1
+        n = (rand() % size) + 1; // Random 1-based index between 1 and size
     }
 
-    if (C[n - 1] == 1) {
-        C[n - 1] = 0;
-    } else {
-        C[n - 1] = 1;
+    if (n < 1 || n > size) {
+        return;
     }
+
+    C[n - 1] ^= 1;
 }
 
-void genSMatrix(privateKEYPTR p1,int k) {
-
-
+void genSMatrix(privateKEYPTR p1, int k) {
+    int invCheck[4][4];
     while (1) {
         // Generate a random matrix with binary entries (0 or 1)
         for (int i = 0; i < k; i++) {
             for (int j = 0; j < k; j++) {
-                p1->S[i][j] = rand()%2;
+                p1->S[i][j] = rand() % 2;
             }
         }
 
-        // Check if the matrix is invertible
-        int det = determinantOfMatrix4(p1->S, 4);
-        if (det != 0.0) {
-            return; // Matrix is invertible
+        // Check if the matrix is invertible over GF(2)
+        if (invertMatrixGF2(k, p1->S, invCheck)) {
+            return;
         }
     }
 }
-void genPMatrix(privateKEYPTR p1,int n, int keep) {
 
-
+void genPMatrix(privateKEYPTR p1, int n, int keep) {
     // Initialize the identity matrix
     for (int i = 0; i < n; i++) {
         for (int j = 0; j < n; j++) {
@@ -236,16 +173,10 @@ void genPMatrix(privateKEYPTR p1,int n, int keep) {
             }
         }
     }
+}
 
-}
-void modTwoMatrix(int(*matrix)[col_G],int row,int col) {
-    for (int i = 0; i < ROWS; i++) {
-        for (int j = 0; j < COLS; j++) {
-            matrix[i][j] %= 2;
-        }
-    }
-}
 int chooseFile(char* filePath) {
+#ifdef _WIN32
     OPENFILENAME ofn; // Structure for file dialog
     char szFile[MAX_PATH]; // Buffer to store the selected file path
 
@@ -262,48 +193,88 @@ int chooseFile(char* filePath) {
         return 1; // File chosen successfully
     }
     return 0; // User canceled the dialog
+#else
+    printf("Enter path to file: ");
+    if (fgets(filePath, MAX_PATH, stdin) != NULL) {
+        size_t len = strlen(filePath);
+        while (len > 0 && (filePath[len - 1] == '\n' || filePath[len - 1] == '\r')) {
+            filePath[--len] = '\0';
+        }
+        return len > 0 ? 1 : 0;
+    }
+    return 0;
+#endif
 }
 
 // Function to read the file and convert it to an array of bits
 int* readFileAndConvertToBits(const char* filePath) {
     FILE* file = fopen(filePath, "rb");
     if (!file) {
-        printf("Error opening file.\n");
-
+        printf("Error opening file: %s\n", filePath);
+        return NULL;
     }
-    int* arr =(int*) malloc(4);
-    // Read the file byte by byte
-    int index=0;
+
+    size_t capacity = 64;
+    int* arr = (int*)malloc(capacity * sizeof(int));
+    if (!arr) {
+        fclose(file);
+        return NULL;
+    }
+
+    int index = 0;
     unsigned char byte;
     while (fread(&byte, sizeof(byte), 1, file) == 1) {
-        // Process each bit in the byte
-        for (int i = 0; i < 8; i++) {
-            int bit = (byte >> i) & 1;
-            arr[index] = bit;
-            int* arrTEMP = (int*)realloc(arr, (index + 2) * sizeof(int));
-            if(arrTEMP)
-            {
-                arr = arrTEMP;
+        if ((size_t)(index + 8) > capacity) {
+            capacity *= 2;
+            int* arrTEMP = (int*)realloc(arr, capacity * sizeof(int));
+            if (!arrTEMP) {
+                free(arr);
+                fclose(file);
+                return NULL;
             }
-            index++;
-            // Store the bit in your array or perform any other operation
+            arr = arrTEMP;
+        }
+        // Process each bit in the byte (LSB first)
+        for (int i = 0; i < 8; i++) {
+            arr[index++] = (byte >> i) & 1;
         }
     }
+
     length = index;
     fclose(file);
     return arr;
+}
 
+// Function to convert an array of bits back into bytes and write to a file
+int writeBitsToFile(const char* filePath, const int* bits, int numBits) {
+    FILE* file = fopen(filePath, "wb");
+    if (!file) {
+        printf("Error opening output file: %s\n", filePath);
+        return 0;
+    }
+
+    for (int i = 0; i + 7 < numBits; i += 8) {
+        unsigned char byte = 0;
+        for (int b = 0; b < 8; ++b) {
+            byte |= (unsigned char)((bits[i + b] & 1) << b);
+        }
+        fwrite(&byte, sizeof(byte), 1, file);
+    }
+
+    fclose(file);
+    return 1;
 }
-void gprime(struct PrivateKey* privateKey)
-{
-    int (*gprime)[8] = malloc(sizeof(int[4][8]));;
-    p_G = 8;
-    n_G = 4;
-    multiplyMatrix(gprime,privateKey->S,  privateKey->G,4,4,8);
-    multiplyMatrix(privateKey->GPRIME,gprime,privateKey->P,4,8,8);
-    free(gprime);
+
+void gprime(struct PrivateKey* privateKey) {
+    int (*sg)[8] = malloc(sizeof(int[4][8]));
+    multiplyMatrix(4, 4, 8, sg, privateKey->S, privateKey->G);
+    modTwoMatrix(4, 8, sg);
+    multiplyMatrix(4, 8, 8, privateKey->GPRIME, sg, privateKey->P);
+    modTwoMatrix(4, 8, privateKey->GPRIME);
+    free(sg);
 }
-int all_zeros(int* d, int size) {
+
+int all_zeros(const int* d, int size) {
     for (int i = 0; i < size; ++i) {
         if (d[i] != 0) {
             return 0; // Not all zeros
@@ -312,285 +283,69 @@ int all_zeros(int* d, int size) {
     return 1; // All zeros
 }
 
-// Function to perform syndrome lookup
-int syndromeLookup(int(*H)[8], int(*d)[8]) {
-    int t[8][4]; // Assuming H is a 4x8 matrix
-    int s[24];
-
-    // Convert d to transpose
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            t[i][j] = d[j][i];
-        }
+// Function to perform syndrome lookup against columns of H (4x8)
+int syndromeLookup(int(*H)[8], int(*d)[1]) {
+    int s[4];
+    for (int i = 0; i < 4; ++i) {
+        s[i] = d[i][0];
     }
 
-    int sCount = 0;
-    printf("\n s syndrome \n");
-    // Convert d to a 1D array
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            s[sCount] = t[i][j];
-            printf("%d,", s[sCount]);
-            sCount++;
-        }
-
-    }
-    printf("\n s syndrome \n");
-
-    if (all_zeros(s, 24)) {
-        return 0;
+    if (all_zeros(s, 4)) {
+        return 0; // No error
     }
 
-    for (int i = 0; i < 8; ++i) {
+    // Match syndrome vector s against each column of H
+    for (int col = 0; col < 8; ++col) {
         int match = 1;
-        for (int j = 0; j < 4; ++j) {
-            if (s[j] != t[i][j]) {
+        for (int row = 0; row < 4; ++row) {
+            if (s[row] != H[row][col]) {
                 match = 0;
                 break;
             }
         }
         if (match) {
-            return i + 1;
+            return col + 1; // 1-based bit index to flip
         }
     }
 
     return 0; // Not found in syndrome table
 }
-void InvertMatrix(const double m[16], int invOut[16]) {
-    double inv[16], det;
-    int i;
 
-    inv[0] = m[5] * m[10] * m[15] -
-             m[5] * m[11] * m[14] -
-             m[9] * m[6] * m[15] +
-             m[9] * m[7] * m[14] +
-             m[13] * m[6] * m[11] -
-             m[13] * m[7] * m[10];
-
-    inv[4] = -m[4] * m[10] * m[15] +
-             m[4] * m[11] * m[14] +
-             m[8] * m[6] * m[15] -
-             m[8] * m[7] * m[14] -
-             m[12] * m[6] * m[11] +
-             m[12] * m[7] * m[10];
-
-    inv[8] = m[4] * m[9] * m[15] -
-             m[4] * m[11] * m[13] -
-             m[8] * m[5] * m[15] +
-             m[8] * m[7] * m[13] +
-             m[12] * m[5] * m[11] -
-             m[12] * m[7] * m[9];
-
-    inv[12] = -m[4] * m[9] * m[14] +
-              m[4] * m[10] * m[13] +
-              m[8] * m[5] * m[14] -
-              m[8] * m[6] * m[13] -
-              m[12] * m[5] * m[10] +
-              m[12] * m[6] * m[9];
-
-    inv[1] = -m[1] * m[10] * m[15] +
-             m[1] * m[11] * m[14] +
-             m[9] * m[2] * m[15] -
-             m[9] * m[3] * m[14] -
-             m[13] * m[2] * m[11] +
-             m[13] * m[3] * m[10];
-
-    inv[5] = m[0] * m[10] * m[15] -
-             m[0] * m[11] * m[14] -
-             m[8] * m[2] * m[15] +
-             m[8] * m[3] * m[14] +
-             m[12] * m[2] * m[11] -
-             m[12] * m[3] * m[10];
-
-    inv[9] = -m[0] * m[9] * m[15] +
-             m[0] * m[11] * m[13] +
-             m[8] * m[1] * m[15] -
-             m[8] * m[3] * m[13] -
-             m[12] * m[1] * m[11] +
-             m[12] * m[3] * m[9];
-
-    inv[13] = m[0] * m[9] * m[14] -
-              m[0] * m[10] * m[13] -
-              m[8] * m[1] * m[14] +
-              m[8] * m[2] * m[13] +
-              m[12] * m[1] * m[10] -
-              m[12] * m[2] * m[9];
-
-    inv[2] = m[1] * m[6] * m[15] -
-             m[1] * m[7] * m[14] -
-             m[5] * m[2] * m[15] +
-             m[5] * m[3] * m[14] +
-             m[13] * m[2] * m[7] -
-             m[13] * m[3] * m[6];
-
-    inv[6] = -m[0] * m[6] * m[15] +
-             m[0] * m[7] * m[14] +
-             m[4] * m[2] * m[15] -
-             m[4] * m[3] * m[14] -
-             m[12] * m[2] * m[7] +
-             m[12] * m[3] * m[6];
-
-    inv[10] = m[0] * m[5] * m[15] -
-              m[0] * m[7] * m[13] -
-              m[4] * m[1] * m[15] +
-              m[4] * m[3] * m[13] +
-              m[12] * m[1] * m[7] -
-              m[12] * m[3] * m[5];
-
-    inv[14] = -m[0] * m[5] * m[14] +
-              m[0] * m[6] * m[13] +
-              m[4] * m[1] * m[14] -
-              m[4] * m[2] * m[13] -
-              m[12] * m[1] * m[6] +
-              m[12] * m[2] * m[5];
-
-    inv[3] = -m[1] * m[6] * m[11] +
-             m[1] * m[7] * m[10] +
-             m[5] * m[2] * m[11] -
-             m[5] * m[3] * m[10] -
-             m[9] * m[2] * m[7] +
-             m[9] * m[3] * m[6];
-
-    inv[7] = m[0] * m[6] * m[11] -
-             m[0] * m[7] * m[10] -
-             m[4] * m[2] * m[11] +
-             m[4] * m[3] * m[10] +
-             m[8] * m[2] * m[7] -
-             m[8] * m[3] * m[6];
-
-    inv[11] = -m[0] * m[5] * m[11] +
-              m[0] * m[7] * m[9] +
-              m[4] * m[1] * m[11] -
-              m[4] * m[3] * m[9] -
-              m[8] * m[1] * m[7] +
-              m[8] * m[3] * m[5];
-
-    inv[15] = m[0] * m[5] * m[10] -
-              m[0] * m[6] * m[9] -
-              m[4] * m[1] * m[10] +
-              m[4] * m[2] * m[9] +
-              m[8] * m[1] * m[6] -
-              m[8] * m[2] * m[5];
-
-    det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-
-    if (det == 0)
-        return;
-
-    det = 1.0 / det;
-
-    for (i = 0; i < 16; i++) {
-        double temp = inv[i] * det;
-        if (temp == -0.000000){
-            invOut[i] = 0;
-        }
-        else if(temp == -1.000000)
-        {
-            invOut[i] = -1;
-        }
-        else if(temp == 1.000000)
-        {
-            invOut[i] = 1;
-        }
-    }
-    return;
-}
-
-void inverse(int(*mat)[4],int(*inv)[4])
-{
-    double vec[16];
-    int inv1[16];
-    int count = 0;
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j <4 ; ++j) {
-            vec[count] = mat[i][j];
-            count++;
-        }
-    }
-    count = 0;
-    InvertMatrix(vec, inv1);
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            inv[i][j] = inv1[count];
-            count++;
-        }
-    }
-}
-
-void decrypt( privateKEYPTR p1,int(*c)[8],int(*res)[4]) {
+void decrypt(privateKEYPTR p1, int(*c)[8], int(*res)[4]) {
     int (*cHat)[8] = malloc(sizeof(int[1][8]));
-    int(*inversedP)[8] = malloc(sizeof(int[8][8]));
-    inverse8(p1->P, inversedP);
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            inversedP[i][j] = abs(inversedP[i][j]);
-        }
-    }
-    modTwoMatrix(inversedP, 8, 8);
+    int (*inversedP)[8] = malloc(sizeof(int[8][8]));
     int (*transpose)[1] = malloc(sizeof(int[8][1]));
-
-// Compute the transpose
-    n_G = 8;
-    p_G = 1;
-    multiplyMatrix(cHat, c, inversedP, 1, 8, 8);
-
-    for (int i = 0; i < 1; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            transpose[j][i] = cHat[i][j];
-        }
-    }
     int (*CH)[1] = malloc(sizeof(int[4][1]));
-    n_G = 8;
-    p_G = 1;
-    multiplyMatrix(CH, p1->H, transpose, 4, 8, 1);
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 1; ++j) {
-            CH[i][j] = abs(CH[i][j] % 2);
-        }
-    }
-    modTwoMatrix(CH,4,8);
-    int syndrome = syndromeLookup(p1->H, CH);
-
-    bitFlip(cHat[0],8,syndrome);
     int (*m1)[4] = malloc(sizeof(int[1][4]));
-    for (int i = 0; i < 4; ++i) {
-        m1[0][i] = abs(cHat[0][i] % 2);
-    }
-    int(*inv)[4] = malloc(sizeof(int[4][4]));
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j <4 ; ++j) {
-            inv[i][j] = p1->S[i][j];
-        }
-    }
-    int(*inversedS)[4] = malloc(sizeof(int[4][4]));
-    inverse(inv, inversedS);
-    printf("S before \n");
+    int (*inversedS)[4] = malloc(sizeof(int[4][4]));
 
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            printf("%d ,", inv[i][j]);
-        }
-        printf("\n");
-    }
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            inversedS[i][j] = abs(inversedS[i][j]);
-        }
-    }
-    printf("inv \n");
+    // 1. Compute cHat = c * P^{-1} (mod 2)
+    inverse8(p1->P, inversedP);
+    multiplyMatrix(1, 8, 8, cHat, c, inversedP);
+    modTwoMatrix(1, 8, cHat);
 
+    // 2. Compute syndrome CH = H * cHat^T (mod 2)
+    for (int j = 0; j < 8; ++j) {
+        transpose[j][0] = cHat[0][j];
+    }
+    multiplyMatrix(4, 8, 1, CH, p1->H, transpose);
+    modTwoMatrix(4, 1, CH);
+
+    // 3. Correct single-bit error using syndrome lookup
+    int syndrome = syndromeLookup(p1->H, CH);
+    bitFlip(cHat[0], 8, syndrome);
+
+    // 4. Extract m1 = m * S (first 4 bits of systematic codeword)
     for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            printf("%d ,", inversedS[i][j]);
-        }
-        printf("\n");
+        m1[0][i] = cHat[0][i] & 1;
     }
 
-    n_G =1;
-    p_G= 4;
-    multiplyMatrix(res, m1, inversedS, 1, 4, 4);
+    // 5. Recover m = m1 * S^{-1} (mod 2)
+    inverse(p1->S, inversedS);
+    multiplyMatrix(1, 4, 4, res, m1, inversedS);
+    modTwoMatrix(1, 4, res);
+
     free(CH);
-    free(inv);
     free(m1);
     free(cHat);
     free(inversedS);
@@ -598,214 +353,185 @@ void decrypt( privateKEYPTR p1,int(*c)[8],int(*res)[4]) {
     free(transpose);
 }
 
-void decrpytFull(privateKEYPTR p1)
-{
+int* decrpytFull(privateKEYPTR p1) {
     int countFOR = 0;
     int countFOR2 = 0;
 
-    int* m = (int*) malloc(sizeof(int*)*length*2);
-    FILE *fp = fopen("Chipher.txt", "r");
-    if (fp == NULL)
-    {
-        printf("Error opening the file %s", "Chipher.txt");
-        return;
+    int* m = (int*)malloc(sizeof(int) * length * 2);
+    FILE* fp = fopen("Chipher.txt", "r");
+    if (fp == NULL) {
+        printf("Error opening the file %s\n", "Chipher.txt");
+        free(m);
+        return NULL;
     }
-    // write to the text file
-    printf("m \n");
-    for (int i = 0; i<length*2; i++)
-    {
-       m[i] = fgetc( fp)-'0';
-        printf("%d, ",m[i]);
+
+    for (int i = 0; i < length * 2; i++) {
+        int ch = fgetc(fp);
+        if (ch == EOF) {
+            printf("Unexpected end of ciphertext file.\n");
+            fclose(fp);
+            free(m);
+            return NULL;
+        }
+        m[i] = ch - '0';
     }
-    printf("\n");
-    // close the file
     fclose(fp);
-    int(*SubArr)[8] = malloc(sizeof(int[1][8]));
-    int* decodedI = (int*) malloc(sizeof(int)*length);
-    for (int i = 0; i < length; ++i) {
-        decodedI[i] =0;
-    }
 
-    for (int i = 0; i < length / 4; i++)
-    {
-        printf("subarr \n");
-        for (int j = 0;j<8;j++)
-        {
-            SubArr[0][j] = m[countFOR2];
-            countFOR2++;
-            printf("%d,", SubArr[0][j]);
+    int (*SubArr)[8] = malloc(sizeof(int[1][8]));
+    int* decodedI = (int*)calloc((size_t)length, sizeof(int));
+
+    for (int i = 0; i < length / 4; i++) {
+        for (int j = 0; j < 8; j++) {
+            SubArr[0][j] = m[countFOR2++];
         }
-        printf("\n");
-        int(*dec)[4] = malloc(sizeof(int[1][4]));
-        decrypt(p1,SubArr,dec);
+        int (*dec)[4] = malloc(sizeof(int[1][4]));
+        decrypt(p1, SubArr, dec);
         for (int j = 0; j < 4; ++j) {
-            decodedI[countFOR] = abs((dec[0][j]) % 2);
-            countFOR++;
-
+            decodedI[countFOR++] = dec[0][j] & 1;
         }
-        printf("\n");
         free(dec);
     }
 
-    printf("\n");
+    printf("Decrypted bits:\n");
     for (int i = 0; i < length; ++i) {
-        printf("%d, ",decodedI[i]);
+        printf("%d, ", decodedI[i]);
     }
+    printf("\n");
+
+    if (writeBitsToFile("Decrypted.txt", decodedI, length)) {
+        printf("Decrypted output written to Decrypted.txt\n");
+    }
+
     free(m);
-    free(decodedI);
     free(SubArr);
+    return decodedI;
 }
 
-void encrypt(int(*c)[8],int(*m)[],struct PrivateKey* p1) {
-    // Generate a random error vector
-    srand(time(NULL));
-    int z = rand() % 7 + 1;
-    // Multiply m by GPrime
+void encrypt(int(*c)[8], int(*m)[4], struct PrivateKey* p1) {
+    // Generate a random 1-bit error position in 1..8
+    int z = (rand() % 8) + 1;
 
+    // Multiply m by GPrime (mod 2)
+    multiplyMatrix(1, 4, 8, c, m, p1->GPRIME);
+    modTwoMatrix(1, 8, c);
+
+    // Apply single-bit error
+    bitFlip(c[0], 8, z);
+}
+
+void encryptFull(int cipheri[], privateKey1* p1, const int* m) {
     gprime(p1);
-    n_G = 1;
-    p_G = 8;
-    multiplyMatrix(c,m,p1->GPRIME,1,4,8);
-    // Apply bit flip to the result
-    modTwoMatrix(c,1,8);
-    bitFlip((int *)c, 8 , z);
-    // Print the encrypted matrix (c)
 
-}
-void encryptFull(int cipheri[],privateKey1* p1,int* m)
-{
-    int (*SubArr)[4] = malloc(sizeof(int[1][4]));;
-
-    for(int i = 0;i<length/4;i++)
-    {
-        for (int j = 0;j<4;j++)
-        {
-            SubArr[0][j] = m[i*4+j];
+    int (*SubArr)[4] = malloc(sizeof(int[1][4]));
+    for (int i = 0; i < length / 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            SubArr[0][j] = m[i * 4 + j];
         }
         int (*c)[8] = malloc(sizeof(int[1][8]));
-        encrypt(c,SubArr,p1);
+        encrypt(c, SubArr, p1);
 
         for (int j = 0; j < 8; ++j) {
-            cipheri[i*8+j] = c[0][j];
+            cipheri[i * 8 + j] = c[0][j];
         }
         free(c);
     }
     free(SubArr);
-    FILE *fp = fopen("Chipher.txt", "w");
-    if (fp == NULL)
-    {
-        printf("Error opening the file %s", "Chipher.txt");
+
+    FILE* fp = fopen("Chipher.txt", "w");
+    if (fp == NULL) {
+        printf("Error opening the file %s\n", "Chipher.txt");
         return;
     }
-    // write to the text file
-    for (int i = 0; i<length*2; i++)
-    {
-        fputc(cipheri[i]+'0', fp);
-
+    for (int i = 0; i < length * 2; i++) {
+        fputc(cipheri[i] + '0', fp);
     }
-
-    // close the file
     fclose(fp);
 }
-int main() {
-    char filePath[MAX_PATH]; // Buffer to store the selected file path
-    int* arrayFile;
-    if (chooseFile(filePath)) {
+
+int main(int argc, char* argv[]) {
+    srand((unsigned int)time(NULL));
+
+    char filePath[MAX_PATH];
+    int* arrayFile = NULL;
+
+    if (argc > 1) {
+        strncpy(filePath, argv[1], MAX_PATH - 1);
+        filePath[MAX_PATH - 1] = '\0';
         printf("File chosen: %s\n", filePath);
         arrayFile = readFileAndConvertToBits(filePath);
-        for (int i = 0; i < length; ++i) {
-            printf("%d, ",arrayFile[i]);
-        }
-        printf("\n");
-
-    }
-    else {
+    } else if (chooseFile(filePath)) {
+        printf("File chosen: %s\n", filePath);
+        arrayFile = readFileAndConvertToBits(filePath);
+    } else {
         printf("User canceled the file selection.\n");
+        return 1;
     }
+
+    if (!arrayFile) {
+        return 1;
+    }
+
+    printf("Original bits:\n");
+    for (int i = 0; i < length; ++i) {
+        printf("%d, ", arrayFile[i]);
+    }
+    printf("\n");
+
     privateKEYPTR p1 = (struct PrivateKey*)malloc(sizeof(struct PrivateKey));
     int G[4][8] = {
-            {1, 0, 0, 0, 0, 1, 1, 1},
-            {0, 1, 0, 0, 1, 0, 1, 1},
-            {0, 0, 1, 0, 1, 1, 0, 1},
-            {0, 0, 0, 1, 1, 1, 1, 0}
+        {1, 0, 0, 0, 0, 1, 1, 1},
+        {0, 1, 0, 0, 1, 0, 1, 1},
+        {0, 0, 1, 0, 1, 1, 0, 1},
+        {0, 0, 0, 1, 1, 1, 1, 0}
     };
 
     int H[ROWS_H][COLS_H] = {
-            {0, 1, 1, 1, 1, 0, 0, 0},
-            {1, 0, 1, 1, 0, 1, 0, 0},
-            {1, 1, 0, 1, 0, 0, 1, 0},
-            {1, 1, 1, 0, 0, 0, 0, 1}
+        {0, 1, 1, 1, 1, 0, 0, 0},
+        {1, 0, 1, 1, 0, 1, 0, 0},
+        {1, 1, 0, 1, 0, 0, 1, 0},
+        {1, 1, 1, 0, 0, 0, 0, 1}
     };
-    p1->P  = malloc(sizeof(int[8][8]));
-    p1->G  = malloc(sizeof(int[4][8]));
-    p1->H  = malloc(sizeof(int[4][8]));
-    p1->S  = malloc(sizeof(int[4][4]));
-    p1->GPRIME  = malloc(sizeof(int[4][8]));
+
+    p1->P = malloc(sizeof(int[8][8]));
+    p1->G = malloc(sizeof(int[4][8]));
+    p1->H = malloc(sizeof(int[4][8]));
+    p1->S = malloc(sizeof(int[4][4]));
+    p1->GPRIME = malloc(sizeof(int[4][8]));
+
     for (int t = 0; t < ROWS_H; t++) {
         for (int j = 0; j < COLS_H; j++) {
             (p1->H)[t][j] = H[t][j];
-        }
-    }
-    for (int t = 0; t < ROWS_H; t++) {
-        for (int j = 0; j < COLS_H; j++) {
             (p1->G)[t][j] = G[t][j];
         }
     }
-    /*
-    int G[1][4] = {{1, 0, 0, 0}};
-    int G_1[1][4] = {{0, 1, 1, 1}};
-    int G_2[1][4] = {{0, 1, 0, 0}};
-    int G_3[1][4] = {{ 1, 0, 1, 1}};
-    int G_4[1][4] = {{0, 0, 1, 0}};
-    int G_5[1][4] = {{1, 1, 0, 1}};
-    int G_6[1][4] = {{0, 0, 0, 1}};
-  //  int G_7[1][4] = {{ 1, 1, 1, 0}};
-    // Assign the matrices to the private key
-    int i=0;
-    for (i = 0; i < ROWS_G; i++) {
-        for (int j = 0; j < COLS_G; j++) {
-            if(i==0&&j<4) {privateKey.G[i][j] = G[0][j];}
-            if(i==0&&j>3) {privateKey.G[i][j] = G_1[0][j-4];}
-            if(i==1&&j<4) {privateKey.G[i][j] = G_2[0][j];}
-            if(i==1&&j>3) {privateKey.G[i][j] = G_3[0][j-4];}
-            if(i==2&&j<4) {privateKey.G[i][j] = G_4[0][j];}
-            if(i==2&&j>3) {privateKey.G[i][j] = G_5[0][j-4];}
-            if(i==3&&j<4) {privateKey.G[i][j] = G_6[0][j];}
-            if(i==3&&j>3&&j<6) {privateKey.G[i][j] = G_5[0][j-4];}
-            if(i==3&&j==6) {privateKey.G[i][j] = 1;}
-            if(i==3&&j==7) {privateKey.G[i][j] = 0;}
 
+    genSMatrix(p1, 4);
+    genPMatrix(p1, 8, 0);
+    gprime(p1);
 
-        }
+    printf("len is : %d \n", length);
+    int* cipheri = (int*)malloc(sizeof(int) * length * 2);
+    encryptFull(cipheri, p1, arrayFile);
+
+    printf("Ciphertext bits:\n");
+    for (int i = 0; i < length * 2; ++i) {
+        printf("%d, ", cipheri[i]);
     }
-     */
-    /* for (i = 0; i < 4; i++) {
-         for (int j = 0; j < 8; j++) {
-             printf("%d, ", privateKey.G[i][j]);
-         }
-         printf("\n");
-     } */
-
-
-    printf("h worked");
-    genSMatrix(p1,4);
-    genPMatrix(p1,8,0);
-    printf("\n show p matrix \n");
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            printf("%d,", p1->P[i][j]);
-        }
-        printf("\n");
-    }
-    printf("llen is : %d \n",length);
-    int* cipheri = (int*)malloc((sizeof(int)*length*2));
-    encryptFull(cipheri,p1,arrayFile);
-    for (int i = 0; i < length*2; ++i) {
-        printf("%d, ",cipheri[i]);
-    }
-
     printf("\n");
-    decrpytFull(p1);
+
+    int* decodedI = decrpytFull(p1);
+    if (decodedI) {
+        int match = 1;
+        for (int i = 0; i < length; ++i) {
+            if (decodedI[i] != arrayFile[i]) {
+                match = 0;
+                break;
+            }
+        }
+        printf("Decryption %s (%d bits).\n", match ? "SUCCEEDED" : "FAILED", length);
+        free(decodedI);
+    }
+
     free(cipheri);
     free(arrayFile);
     free(p1->G);
@@ -816,4 +542,5 @@ int main() {
     free(p1);
     return 0;
 }
+
 
